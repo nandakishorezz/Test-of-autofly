@@ -182,6 +182,7 @@ class TrackingManager:
                 frames_missing=0,
                 best_region=region,
                 history=[region],
+                observation_history=[first_obs] if first_obs else [],
                 created_at=sf.timestamp,
                 last_seen_at=sf.timestamp,
                 best_observation=first_obs,
@@ -309,10 +310,17 @@ class TrackingManager:
         track.history.append(region)
         if len(track.history) > settings.TRACKING_MAX_HISTORY_LEN:
             track.history.pop(0)
+            
+        # Build observation and append to observation_history
+        obs = TrackingManager._build_observation(region, sf, session_ctx)
+        if obs:
+            track.observation_history.append(obs)
+            if len(track.observation_history) > settings.TRACKING_MAX_HISTORY_LEN:
+                track.observation_history.pop(0)
 
         # Update BestObservation (Phase 3E: smallest distance-to-center)
         if not track.best_observation_frozen:
-            candidate = TrackingManager._build_observation(region, sf, session_ctx)
+            candidate = obs
             if candidate is not None:
                 if track.best_observation is None or _is_better_observation(
                     candidate, track.best_observation

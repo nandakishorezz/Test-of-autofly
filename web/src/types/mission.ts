@@ -87,6 +87,8 @@ export interface GridRequest {
   hold_time_s?: number
   mission_name?: string
   camera_angle_deg?: number
+  intent_id?: string
+  intent_parameters?: Record<string, unknown>
 }
 
 // Mirrors server/models/manual_mission.py's discriminated union — the
@@ -108,6 +110,8 @@ export interface ManualMissionRequest {
   acceptance_radius_m?: number
   upload: boolean
   mission_name?: string
+  intent_id?: string
+  intent_parameters?: Record<string, unknown>
 }
 
 export interface PlanningConfig {

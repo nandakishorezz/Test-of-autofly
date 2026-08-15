@@ -74,6 +74,8 @@ def generate_grid_mission(
     params: GridParams,
     home: tuple[float, float] | None = None,
     mission_name: str | None = None,
+    capture_strategy: str = "hover",
+    hold_time_s: float = 2.0,
 ) -> tuple[Mission, dict]:
     """Build a lawnmower survey Mission over *polygon* ([(lat, lon), ...]).
 
@@ -176,11 +178,12 @@ def generate_grid_mission(
             latitude=lat, longitude=lon, altitude=alt, autocontinue=True,
         ))
 
-    hover_mode = settings.CAPTURE_STRATEGY == "hover"
+    hover_mode = capture_strategy == "hover"
     # The actual hold-at-waypoint hold is a dedicated MAV_CMD_NAV_LOITER_TIME
     # item, inserted uniformly for every mission (uploaded or generated) by
     # services/mission_enrichment.py — this stays at param1=0.0 here.
-    hold_time_s = settings.HOVER_HOLD_TIME_S if hover_mode else 0.0
+    # hold_time_s is already an argument, so we just use it directly if hover_mode is True.
+    hold_time_s = hold_time_s if hover_mode else 0.0
 
     # 0: home (AMSL frame, matching parser convention)
     add(_CMD_NAV_WAYPOINT, home_ll[0], home_ll[1], 0.0,
@@ -250,7 +253,7 @@ def generate_grid_mission(
         "footprint_width_m": round(footprint_w, 2),
         "footprint_height_m": round(footprint_h, 2),
         "estimated_photos": estimated_photos,
-        "capture_mode": settings.CAPTURE_STRATEGY,
+        "capture_mode": capture_strategy,
         "hold_time_s": round(hold_time_s, 2),
         "capture_waypoint_count": n_capture_points,
         "hold_time_total_s": round(hold_time_total_s, 1),
@@ -260,7 +263,7 @@ def generate_grid_mission(
         "Grid generated: %d lines, %d waypoints, %.0f m, spacing %.1f m, "
         "capture=%s (%d points, %.1fs hold each).",
         len(lines), len(waypoints), total_m, line_spacing,
-        settings.CAPTURE_STRATEGY, n_capture_points, hold_time_s,
+        capture_strategy, n_capture_points, hold_time_s,
     )
     return mission, plan_info
 

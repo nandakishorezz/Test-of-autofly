@@ -4,7 +4,9 @@ import logging
 import re
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import Depends, APIRouter, HTTPException
+from api.dependencies.auth import require_role
+from services.auth_service import Role
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -155,7 +157,7 @@ def _regenerate_manual(
         raise HTTPException(status_code=400, detail=f"Invalid manual mission data: {exc}")
 
 
-@router.post("/mission-library")
+@router.post("/mission-library", dependencies=[Depends(require_role(Role.MISSION_OPERATOR))])
 async def save_to_library(body: SaveLibraryRequest) -> dict:
     """Generate a survey from the given polygon/params and save it as a
     reusable library entry (does not touch the vehicle)."""
@@ -180,7 +182,7 @@ async def save_to_library(body: SaveLibraryRequest) -> dict:
     return {"success": True, "message": f"Saved '{record['name']}' to the mission library.", "entry": record}
 
 
-@router.post("/mission-library/manual")
+@router.post("/mission-library/manual", dependencies=[Depends(require_role(Role.MISSION_OPERATOR))])
 async def save_manual_to_library(body: ManualSaveLibraryRequest) -> dict:
     """Build a manual mission from the given home + ordered item list and
     save it as a reusable library entry (does not touch the vehicle)."""
@@ -200,13 +202,13 @@ async def save_manual_to_library(body: ManualSaveLibraryRequest) -> dict:
     return {"success": True, "message": f"Saved '{record['name']}' to the mission library.", "entry": record}
 
 
-@router.get("/mission-library")
+@router.get("/mission-library", dependencies=[Depends(require_role(Role.READ_ONLY))])
 async def list_library(q: str = "") -> dict:
     entries = mission_library_service.list(q)
     return {"entries": entries, "count": len(entries), "query": q}
 
 
-@router.get("/mission-library/{entry_id}")
+@router.get("/mission-library/{entry_id}", dependencies=[Depends(require_role(Role.READ_ONLY))])
 async def library_detail(entry_id: str) -> dict:
     record = mission_library_service.get_detail(entry_id)
     if record is None:
@@ -214,7 +216,7 @@ async def library_detail(entry_id: str) -> dict:
     return _migrate_legacy_manual_record(record)
 
 
-@router.patch("/mission-library/{entry_id}")
+@router.patch("/mission-library/{entry_id}", dependencies=[Depends(require_role(Role.MISSION_OPERATOR))])
 async def rename_library_entry(entry_id: str, body: RenameLibraryRequest) -> dict:
     record = mission_library_service.update(entry_id, body.name, body.description)
     if record is None:
@@ -222,7 +224,7 @@ async def rename_library_entry(entry_id: str, body: RenameLibraryRequest) -> dic
     return record
 
 
-@router.post("/mission-library/{entry_id}/duplicate")
+@router.post("/mission-library/{entry_id}/duplicate", dependencies=[Depends(require_role(Role.MISSION_OPERATOR))])
 async def duplicate_library_entry(entry_id: str, body: DuplicateLibraryRequest) -> dict:
     record = mission_library_service.duplicate(entry_id, body.name)
     if record is None:
@@ -230,14 +232,14 @@ async def duplicate_library_entry(entry_id: str, body: DuplicateLibraryRequest) 
     return record
 
 
-@router.delete("/mission-library/{entry_id}")
+@router.delete("/mission-library/{entry_id}", dependencies=[Depends(require_role(Role.MISSION_OPERATOR))])
 async def delete_library_entry(entry_id: str) -> dict:
     if not mission_library_service.delete(entry_id):
         raise HTTPException(status_code=404, detail=f"Library entry '{entry_id}' not found.")
     return {"success": True, "message": f"Library entry '{entry_id}' deleted.", "id": entry_id}
 
 
-@router.get("/mission-library/{entry_id}/download")
+@router.get("/mission-library/{entry_id}/download", dependencies=[Depends(require_role(Role.READ_ONLY))])
 async def download_library_entry(entry_id: str) -> Response:
     """Export the saved mission as a QGroundControl-compatible .plan file."""
     record = mission_library_service.get(entry_id)
@@ -254,7 +256,7 @@ async def download_library_entry(entry_id: str) -> Response:
     )
 
 
-@router.post("/mission-library/{entry_id}/deploy")
+@router.post("/mission-library/{entry_id}/deploy", dependencies=[Depends(require_role(Role.MISSION_OPERATOR))])
 async def deploy_library_entry(entry_id: str) -> dict:
     """Upload (and verify) a saved mission to the currently connected drone.
 

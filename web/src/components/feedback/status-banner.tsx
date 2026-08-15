@@ -15,8 +15,7 @@ export function StatusBanner() {
   if (!status.backendOnline) {
     return (
       <Banner tone="danger" icon={<WifiOff className="h-4 w-4" />}>
-        Backend unreachable — check that the drone computer is powered on and reachable on the
-        network.
+        DronAI Agent Unreachable — mission planning is available, but execution requires connecting a drone.
       </Banner>
     )
   }

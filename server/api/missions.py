@@ -4,7 +4,9 @@ import logging
 import re
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import Depends, APIRouter, HTTPException
+from api.dependencies.auth import require_role
+from services.auth_service import Role
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
@@ -18,6 +20,7 @@ from services.manual_mission_builder import ManualMissionError, build_manual_mis
 from services.mission_runner import mission_runner
 from services.mission_service import mission_service
 from services.storage_service import storage_service
+from services.mission_composer import compose_mission
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["missions"])
@@ -46,13 +49,16 @@ class GridRequest(BaseModel):
     mission_name: Optional[str] = Field(None, max_length=120)
     # Fixed camera mounting angle override (degrees from horizontal, -90=nadir).
     camera_angle_deg: Optional[float] = Field(None, ge=-90, le=0)
+    # Intent tracking
+    intent_id: Optional[str] = Field(None, description="Explicit semantic intent ID")
+    intent_parameters: Optional[dict] = Field(None, description="Behavior parameters mapping to the Intent")
 
 
 class GridResponse(UploadResponse):
     plan_info: Optional[dict] = None
 
 
-@router.post("/mission/generate", response_model=GridResponse)
+@router.post("/mission/generate", response_model=GridResponse, dependencies=[Depends(require_role(Role.MISSION_OPERATOR))])
 async def generate_mission(body: GridRequest) -> GridResponse:
     """Generate a lawnmower survey mission from a polygon and upload it."""
     # Capture-strategy overrides apply for the duration of this generation
@@ -81,13 +87,39 @@ async def generate_mission(body: GridRequest) -> GridResponse:
             if body.mission_name and body.mission_name.strip()
             else None
         )
-        mission, plan_info = generate_grid_mission(
-            polygon, params, home=home, mission_name=safe_name
+        
+        # Derive Intent if not explicitly provided
+        intent_id = body.intent_id
+        intent_params = body.intent_parameters or {}
+        
+        if not intent_id:
+            # Backward compatibility mapping
+            mode = body.capture_mode or settings.CAPTURE_STRATEGY
+            if mode == "hover":
+                intent_id = "CAPTURE_AT_WAYPOINT"
+                intent_params["hold_time_s"] = body.hold_time_s if body.hold_time_s is not None else settings.HOVER_HOLD_TIME_S
+            elif mode == "continuous":
+                intent_id = "CONTINUOUS_VIDEO"
+            else:
+                intent_id = "CAPTURE_AT_WAYPOINT"
+        
+        geometry_payload = {
+            "polygon": polygon,
+            "params": params
+        }
+        
+        mission, plan_info = compose_mission(
+            geometry_type="survey",
+            geometry_payload=geometry_payload,
+            intent_id=intent_id,
+            parameters=intent_params,
+            home=home,
+            mission_name=safe_name
         )
     except GridPlanError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except (ValueError, TypeError, IndexError) as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid polygon data: {exc}")
+        raise HTTPException(status_code=400, detail=f"Invalid mission or parameter data: {exc}")
 
     if settings.CAPTURE_STRATEGY == "continuous":
         # Apply the mapping capture interval to the mission runner: explicit
@@ -150,9 +182,12 @@ class ManualMissionRequest(BaseModel):
     acceptance_radius_m: Optional[float] = Field(None, ge=0.5, le=50.0)
     upload: bool = Field(True, description="Upload to the Pixhawk if connected")
     mission_name: Optional[str] = Field(None, max_length=120)
+    # Intent tracking
+    intent_id: Optional[str] = Field(None, description="Explicit semantic intent ID")
+    intent_parameters: Optional[dict] = Field(None, description="Behavior parameters mapping to the Intent")
 
 
-@router.post("/mission/generate-manual", response_model=GridResponse)
+@router.post("/mission/generate-manual", response_model=GridResponse, dependencies=[Depends(require_role(Role.MISSION_OPERATOR))])
 async def generate_manual_mission(body: ManualMissionRequest) -> GridResponse:
     """Build a mission from a manually-assembled, ordered mission-item list
     and upload it. Item order is preserved exactly as given — never sorted
@@ -168,14 +203,29 @@ async def generate_manual_mission(body: ManualMissionRequest) -> GridResponse:
             if body.mission_name and body.mission_name.strip()
             else None
         )
-        mission, plan_info = build_manual_mission(
-            home, items, body.speed_ms, mission_name=safe_name,
-            acceptance_radius_m=body.acceptance_radius_m,
+        
+        # Backward compatibility / derivation
+        intent_id = body.intent_id or "CONTINUOUS_VIDEO" # manual is continuous by default unless explicit loiter points are used, which is handled implicitly
+        intent_params = body.intent_parameters or {}
+        
+        geometry_payload = {
+            "items": items,
+            "speed_ms": body.speed_ms,
+            "acceptance_radius_m": body.acceptance_radius_m
+        }
+        
+        mission, plan_info = compose_mission(
+            geometry_type="manual",
+            geometry_payload=geometry_payload,
+            intent_id=intent_id,
+            parameters=intent_params,
+            home=home,
+            mission_name=safe_name
         )
     except ManualMissionError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except (ValueError, TypeError, IndexError) as exc:
-        raise HTTPException(status_code=400, detail=f"Invalid manual mission data: {exc}")
+        raise HTTPException(status_code=400, detail=f"Invalid manual mission or parameter data: {exc}")
 
     uploaded = False
     verified = False
@@ -212,7 +262,7 @@ async def generate_manual_mission(body: ManualMissionRequest) -> GridResponse:
     )
 
 
-@router.get("/config")
+@router.get("/config", dependencies=[Depends(require_role(Role.READ_ONLY))])
 async def get_planning_config() -> dict:
     """Configuration defaults the frontend needs for mission planning."""
     return {
@@ -237,7 +287,7 @@ async def get_planning_config() -> dict:
 
 # ── Mission history / results ──────────────────────────────────────────────────
 
-@router.get("/missions")
+@router.get("/missions", dependencies=[Depends(require_role(Role.READ_ONLY))])
 async def list_missions(q: str = "") -> dict:
     """List every stored mission folder, newest first.
 
@@ -252,7 +302,7 @@ async def list_missions(q: str = "") -> dict:
     return {"missions": missions, "count": len(missions), "query": q}
 
 
-@router.get("/missions/{name}")
+@router.get("/missions/{name}", dependencies=[Depends(require_role(Role.READ_ONLY))])
 async def mission_detail(name: str) -> dict:
     """Full detail for one stored mission: metadata, the full per-image
     metadata array (position, attitude, waypoint, GPS fix, etc. — see
@@ -265,7 +315,7 @@ async def mission_detail(name: str) -> dict:
     return detail
 
 
-@router.get("/missions/{name}/log")
+@router.get("/missions/{name}/log", dependencies=[Depends(require_role(Role.READ_ONLY))])
 async def mission_log(name: str, tail: int = 500) -> dict:
     """The mission's own log file (last *tail* lines)."""
     root = storage_service.resolve_mission_root(name)
@@ -281,7 +331,7 @@ async def mission_log(name: str, tail: int = 500) -> dict:
     return {"name": name, "lines": lines[-tail:], "total_lines": len(lines)}
 
 
-@router.get("/missions/{name}/download")
+@router.get("/missions/{name}/download", dependencies=[Depends(require_role(Role.READ_ONLY))])
 async def download_mission(name: str) -> StreamingResponse:
     """Export the complete mission folder as a single ZIP archive.
 
@@ -303,7 +353,7 @@ async def download_mission(name: str) -> StreamingResponse:
     )
 
 
-@router.delete("/missions/{name}")
+@router.delete("/missions/{name}", dependencies=[Depends(require_role(Role.MISSION_OPERATOR))])
 async def delete_mission(name: str) -> dict:
     """Permanently delete a stored mission folder and everything in it."""
     if storage_service.resolve_mission_root(name) is None:
@@ -326,7 +376,7 @@ def _is_active_mission(name: str) -> bool:
     )
 
 
-@router.get("/mission/session")
+@router.get("/mission/session", dependencies=[Depends(require_role(Role.READ_ONLY))])
 async def mission_session() -> dict:
     """Status of the active mission automation session (recording, photos)."""
     return mission_runner.get_status()

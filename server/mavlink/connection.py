@@ -460,11 +460,38 @@ class MAVLinkConnection:
     def _receiver_loop(self) -> None:
         logger.debug("MAVLink receiver thread started.")
         consecutive_errors = 0
+        
+        # --- INSTRUMENTATION ---
+        import time
+        from collections import Counter
+        msg_counter = Counter()
+        last_print = time.time()
+        # -----------------------
+
         while self._running and self._master:
             try:
                 msg = self._master.recv_match(blocking=True, timeout=1.0)
                 consecutive_errors = 0
                 if msg is not None and msg.get_type() != "BAD_DATA":
+                    # --- INSTRUMENTATION ---
+                    msg_counter[msg.get_type()] += 1
+                    now = time.time()
+                    if now - last_print >= 10.0:
+                        last_print = now
+                        logger.info("\n=== MAVLink Message Frequency (last 10s) ===")
+                        logger.info("HEARTBEAT: %d", msg_counter["HEARTBEAT"])
+                        logger.info("GLOBAL_POSITION_INT: %d", msg_counter["GLOBAL_POSITION_INT"])
+                        logger.info("GPS_RAW_INT: %d", msg_counter["GPS_RAW_INT"])
+                        logger.info("ATTITUDE: %d", msg_counter["ATTITUDE"])
+                        logger.info("VFR_HUD: %d", msg_counter["VFR_HUD"])
+                        logger.info("MISSION_CURRENT: %d", msg_counter["MISSION_CURRENT"])
+                        logger.info("SYS_STATUS: %d", msg_counter["SYS_STATUS"])
+                        logger.info("BATTERY_STATUS: %d", msg_counter["BATTERY_STATUS"])
+                        logger.info("Other messages: %s", {k: v for k, v in msg_counter.items() if k not in ["HEARTBEAT", "GLOBAL_POSITION_INT", "GPS_RAW_INT", "ATTITUDE", "VFR_HUD", "MISSION_CURRENT", "SYS_STATUS", "BATTERY_STATUS"]})
+                        logger.info("============================================\n")
+                        msg_counter.clear()
+                    # -----------------------
+
                     self._dispatch(msg)
             except Exception as exc:
                 if not self._running:

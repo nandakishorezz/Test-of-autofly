@@ -79,6 +79,9 @@ interface MissionDraftState {
   isGenerating: boolean
   generateError: string | null
 
+  intentId: string | null
+  intentParameters: Record<string, unknown> | null
+
   // Manual Mission Mode — an ordered, user-assembled mission-item list
   // (see types/mission-items.ts). Home is a separate reference point, never
   // a flown item, matching every mission format in this app's index-0
@@ -93,6 +96,7 @@ interface MissionDraftState {
   setGenerated: (result: GridResponse | null) => void
   setGenerating: (isGenerating: boolean) => void
   setGenerateError: (error: string | null) => void
+  setIntent: (id: string | null, params: Record<string, unknown> | null) => void
   setManualHome: (position: LngLat | null) => void
   /** Bulk-replaces the whole item list — used to rehydrate a Mission
    * Library entry on redeploy, where every item (not just one) needs to be
@@ -132,9 +136,11 @@ export const useMissionDraftStore = create<MissionDraftState>((set) => ({
   generated: null,
   isGenerating: false,
   generateError: null,
+  intentId: null,
+  intentParameters: null,
   ...INITIAL_MANUAL_STATE,
 
-  setFarmPolygon: (polygon) => set({ farmPolygon: polygon, generated: null }),
+  setFarmPolygon: (polygon) => set({ farmPolygon: polygon, generated: null, intentId: null, intentParameters: null }),
   updateFlightParams: (patch) =>
     set((s) => ({ flightParams: { ...s.flightParams, ...patch } })),
   applyServerDefaults: (defaults) =>
@@ -142,8 +148,9 @@ export const useMissionDraftStore = create<MissionDraftState>((set) => ({
   setGenerated: (result) => set({ generated: result }),
   setGenerating: (isGenerating) => set({ isGenerating }),
   setGenerateError: (error) => set({ generateError: error }),
-  setManualHome: (position) => set({ manualHome: position, generated: null }),
-  setManualItems: (items) => set({ manualItems: items, generated: null }),
+  setIntent: (id, params) => set({ intentId: id, intentParameters: params }),
+  setManualHome: (position) => set({ manualHome: position, generated: null, intentId: null, intentParameters: null }),
+  setManualItems: (items) => set({ manualItems: items, generated: null, intentId: null, intentParameters: null }),
 
   // Finds-or-inserts the takeoff item at position 0 rather than keeping a
   // separate "launch" field — the item list is the single source of truth
@@ -157,6 +164,8 @@ export const useMissionDraftStore = create<MissionDraftState>((set) => ({
             it.id === existing.id ? { ...it, lat: position[1], lng: position[0] } : it,
           ),
           generated: null,
+          intentId: null,
+          intentParameters: null,
         }
       }
       const takeoff: TakeoffItem = {
@@ -166,7 +175,7 @@ export const useMissionDraftStore = create<MissionDraftState>((set) => ({
         lng: position[0],
         altitude: s.flightParams.altitudeM,
       }
-      return { manualItems: [takeoff, ...s.manualItems], generated: null }
+      return { manualItems: [takeoff, ...s.manualItems], generated: null, intentId: null, intentParameters: null }
     }),
 
   addManualWaypoint: (position, altitude) =>
@@ -176,6 +185,8 @@ export const useMissionDraftStore = create<MissionDraftState>((set) => ({
         { id: createItemId(), type: 'waypoint', lat: position[1], lng: position[0], altitude },
       ],
       generated: null,
+      intentId: null,
+      intentParameters: null,
     })),
 
   // Toolbox entry point for all 6 item types. Takeoff reuses setManualLaunch's
@@ -197,6 +208,8 @@ export const useMissionDraftStore = create<MissionDraftState>((set) => ({
                 it.id === existing.id ? { ...it, lat: position[1], lng: position[0] } : it,
               ),
               generated: null,
+              intentId: null,
+              intentParameters: null,
             }
           }
           const takeoff: TakeoffItem = {
@@ -205,14 +218,14 @@ export const useMissionDraftStore = create<MissionDraftState>((set) => ({
             lng: position ? position[0] : (s.manualHome?.[0] ?? 0),
             altitude: s.flightParams.altitudeM,
           }
-          return { manualItems: [takeoff, ...s.manualItems], generated: null }
+          return { manualItems: [takeoff, ...s.manualItems], generated: null, intentId: null, intentParameters: null }
         }
         case 'waypoint': {
           if (!position) return {}
           const item: WaypointItem = {
             id, type: 'waypoint', lat: position[1], lng: position[0], altitude: s.flightParams.altitudeM,
           }
-          return { manualItems: [...s.manualItems, item], generated: null }
+          return { manualItems: [...s.manualItems, item], generated: null, intentId: null, intentParameters: null }
         }
         case 'loiter': {
           if (!position) return {}
@@ -220,20 +233,20 @@ export const useMissionDraftStore = create<MissionDraftState>((set) => ({
             id, type: 'loiter', lat: position[1], lng: position[0],
             altitude: s.flightParams.altitudeM, holdTimeS: s.flightParams.holdTimeS,
           }
-          return { manualItems: [...s.manualItems, item], generated: null }
+          return { manualItems: [...s.manualItems, item], generated: null, intentId: null, intentParameters: null }
         }
         case 'land': {
           if (!position) return {}
           const item: LandItem = { id, type: 'land', lat: position[1], lng: position[0] }
-          return { manualItems: [...s.manualItems, item], generated: null }
+          return { manualItems: [...s.manualItems, item], generated: null, intentId: null, intentParameters: null }
         }
         case 'rtl': {
           const item: RtlItem = { id, type: 'rtl' }
-          return { manualItems: [...s.manualItems, item], generated: null }
+          return { manualItems: [...s.manualItems, item], generated: null, intentId: null, intentParameters: null }
         }
         case 'change_speed': {
           const item: ChangeSpeedItem = { id, type: 'change_speed', speedMs: s.flightParams.speedMs }
-          return { manualItems: [...s.manualItems, item], generated: null }
+          return { manualItems: [...s.manualItems, item], generated: null, intentId: null, intentParameters: null }
         }
         default:
           return {}
@@ -246,6 +259,8 @@ export const useMissionDraftStore = create<MissionDraftState>((set) => ({
     set((s) => ({
       manualItems: s.manualItems.map((it) => (it.id === id ? ({ ...it, ...patch } as MissionItem) : it)),
       generated: null,
+      intentId: null,
+      intentParameters: null,
     })),
 
   moveManualItem: (id, position) =>
@@ -254,12 +269,16 @@ export const useMissionDraftStore = create<MissionDraftState>((set) => ({
         it.id === id && 'lat' in it ? { ...it, lat: position[1], lng: position[0] } : it,
       ),
       generated: null,
+      intentId: null,
+      intentParameters: null,
     })),
 
   removeManualItem: (id) =>
     set((s) => ({
       manualItems: s.manualItems.filter((it) => it.id !== id),
       generated: null,
+      intentId: null,
+      intentParameters: null,
     })),
 
   duplicateManualItem: (id) =>
@@ -269,7 +288,7 @@ export const useMissionDraftStore = create<MissionDraftState>((set) => ({
       const copy: MissionItem = { ...s.manualItems[index], id: createItemId() }
       const manualItems = [...s.manualItems]
       manualItems.splice(index + 1, 0, copy)
-      return { manualItems, generated: null }
+      return { manualItems, generated: null, intentId: null, intentParameters: null }
     }),
 
   insertManualItemBefore: (id) =>
@@ -285,7 +304,7 @@ export const useMissionDraftStore = create<MissionDraftState>((set) => ({
       }
       const manualItems = [...s.manualItems]
       manualItems.splice(index, 0, item)
-      return { manualItems, generated: null }
+      return { manualItems, generated: null, intentId: null, intentParameters: null }
     }),
 
   insertManualItemAfter: (id) =>
@@ -301,7 +320,7 @@ export const useMissionDraftStore = create<MissionDraftState>((set) => ({
       }
       const manualItems = [...s.manualItems]
       manualItems.splice(index + 1, 0, item)
-      return { manualItems, generated: null }
+      return { manualItems, generated: null, intentId: null, intentParameters: null }
     }),
 
   moveManualItemUp: (id) =>
@@ -310,7 +329,7 @@ export const useMissionDraftStore = create<MissionDraftState>((set) => ({
       if (index <= 0) return {}
       const manualItems = [...s.manualItems]
       ;[manualItems[index - 1], manualItems[index]] = [manualItems[index], manualItems[index - 1]]
-      return { manualItems, generated: null }
+      return { manualItems, generated: null, intentId: null, intentParameters: null }
     }),
 
   moveManualItemDown: (id) =>
@@ -319,10 +338,10 @@ export const useMissionDraftStore = create<MissionDraftState>((set) => ({
       if (index === -1 || index >= s.manualItems.length - 1) return {}
       const manualItems = [...s.manualItems]
       ;[manualItems[index + 1], manualItems[index]] = [manualItems[index], manualItems[index + 1]]
-      return { manualItems, generated: null }
+      return { manualItems, generated: null, intentId: null, intentParameters: null }
     }),
 
-  clearManualMission: () => set({ ...INITIAL_MANUAL_STATE, generated: null }),
+  clearManualMission: () => set({ ...INITIAL_MANUAL_STATE, generated: null, intentId: null, intentParameters: null }),
   reset: () =>
     set({
       farmPolygon: null,
@@ -330,6 +349,8 @@ export const useMissionDraftStore = create<MissionDraftState>((set) => ({
       generated: null,
       isGenerating: false,
       generateError: null,
+      intentId: null,
+      intentParameters: null,
       ...INITIAL_MANUAL_STATE,
     }),
 }))

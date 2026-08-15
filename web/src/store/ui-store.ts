@@ -12,7 +12,8 @@ export type SidebarSection =
   | 'mission-files'
   | 'logs'
   | 'settings'
-
+  | 'debug'
+  | 'mission-analysis'
 export type MissionMode = 'survey' | 'manual'
 
 interface UiState {

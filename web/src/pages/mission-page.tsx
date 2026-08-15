@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import React, { type ReactNode, useState, useRef } from 'react'
 import { Map, MousePointerClick } from 'lucide-react'
 import { MissionMap } from '@/features/map/components/mission-map'
 import { BaseLayerSwitcher } from '@/features/map/components/base-layer-switcher'
@@ -8,6 +8,8 @@ import { MyLocationMarker } from '@/features/map/components/my-location-marker'
 import { CenterControls } from '@/features/map/components/center-controls'
 import { MissionAnchors } from '@/features/map/components/mission-anchors'
 import { SurveyLayer } from '@/features/map/components/survey-layer'
+import { GPSValidationLayer } from '@/features/map/components/gps-validation-layer'
+import { MissionTargetsLayer } from '@/features/map/components/mission-targets-layer'
 import { WaypointDetailCard } from '@/features/map/components/waypoint-detail-card'
 import { FlightParametersPanel } from '@/features/survey/components/flight-parameters-panel'
 import { LiveEstimationPanel } from '@/features/survey/components/live-estimation-panel'
@@ -19,6 +21,9 @@ import { NonPositionalItemsChips } from '@/features/manual-mission/components/no
 import { MissionSettingsPanel } from '@/features/manual-mission/components/mission-settings-panel'
 import { useGenerateManualMission } from '@/features/manual-mission/hooks/use-generate-manual-mission'
 import { UploadMissionBar } from '@/features/mission-execution/components/upload-mission-bar'
+import { AssetManagerPanel } from '@/features/asset-manager/components/asset-manager-panel'
+import { OperationPlannerPanel } from '@/features/operation-planner/components/operation-planner-panel'
+import { IntentPlannerPanel } from '@/features/intent/components/intent-planner-panel'
 import { useMissionDraftStore } from '@/store/mission-draft-store'
 import { useUiStore, type MissionMode } from '@/store/ui-store'
 import { cn } from '@/utils/cn'
@@ -33,13 +38,33 @@ import { cn } from '@/utils/cn'
  * siblings. CSS (not tree position) is what puts them where they visually sit.
  */
 export function MissionPage() {
-  useAutoGenerateSurvey()
-  useGenerateManualMission()
+  const { triggerGenerate: triggerSurveyGen } = useAutoGenerateSurvey()
+  const { triggerGenerate: triggerManualGen } = useGenerateManualMission()
   const missionMode = useUiStore((s) => s.missionMode)
   const isSurvey = missionMode === 'survey'
+  
+  const [validationData, setValidationData] = useState<any[] | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
+
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file) return
+    const reader = new FileReader()
+    reader.onload = (evt) => {
+      try {
+        const data = JSON.parse(evt.target?.result as string)
+        setValidationData(data)
+      } catch (err) {
+        console.error("Failed to parse GPS validation JSON", err)
+      }
+    }
+    reader.readAsText(file)
+  }
 
   return (
     <MissionMap>
+      <MissionTargetsLayer />
+      <GPSValidationLayer validationData={validationData} />
       <DroneMarker />
       <MyLocationMarker />
       {isSurvey && <MissionAnchors />}
@@ -48,12 +73,27 @@ export function MissionPage() {
       <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-4">
         <div className="flex flex-col gap-2">
           <div className="pointer-events-auto flex items-start justify-between">
-            <div className="flex items-start gap-2">
-              <MissionModeToggle />
-              {isSurvey ? <FarmDrawTool /> : <ManualMissionTool />}
-              <CenterControls />
+            <div className="flex flex-col gap-2">
+              <div className="flex items-start gap-2">
+                <MissionModeToggle />
+                {isSurvey ? <FarmDrawTool /> : <ManualMissionTool />}
+                <CenterControls />
+                <button 
+                  onClick={() => fileInputRef.current?.click()} 
+                  className="glass-panel h-8 rounded-control px-3 text-xs font-medium text-text-primary hover:bg-surface-3 transition-colors flex items-center"
+                >
+                  Load GPS Data
+                </button>
+                <input type="file" accept=".json" ref={fileInputRef} onChange={handleFileUpload} className="hidden" />
+              </div>
+              <IntentPlannerPanel onConfirm={isSurvey ? triggerSurveyGen : triggerManualGen} />
             </div>
-            <BaseLayerSwitcher />
+            
+            <div className="flex flex-col gap-2">
+              <BaseLayerSwitcher />
+              <AssetManagerPanel />
+              <OperationPlannerPanel />
+            </div>
           </div>
 
           {!isSurvey && (

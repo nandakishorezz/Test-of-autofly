@@ -14,12 +14,14 @@ import logging
 import threading
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
-from api import camera, commands, connect, mission, mission_library, missions, telemetry
+from api import agent, camera, commands, connect, mission, mission_library, missions, telemetry, debug, asset_manager, operation_planner, analysis, auth, diagnostics, intent, demo
+from api.dependencies.auth import require_role
+from services.auth_service import Role
 from config import BASE_DIR, settings
 from services.log_service import log_service
 
@@ -79,6 +81,23 @@ async def lifespan(app: FastAPI):
     settings.LOG_DIR.mkdir(parents=True, exist_ok=True)
     settings.MISSIONS_DIR.mkdir(parents=True, exist_ok=True)
 
+    # 1. Detect any interrupted missions from previous crashes and mark them RECOVERY_REQUIRED.
+    from services.storage_service import storage_service
+    storage_service.recover_interrupted_missions()
+
+    # 2. Load the last staged mission from persistent global state, if any.
+    from services.mission_service import mission_service
+    from models.mission import Mission
+    sys_state = storage_service.load_system_state()
+    if sys_state.get("staged_mission"):
+        try:
+            m_data = sys_state["staged_mission"]
+            staged = Mission(**m_data)
+            mission_service.store_mission(staged, enrich=False)
+            logger.info("Restored staged mission %s from persistent state.", staged.filename)
+        except Exception as e:
+            logger.warning("Failed to restore staged mission from persistent state: %s", e)
+
     # Camera capture thread — runs for the life of the process and
     # auto-reconnects internally if the USB camera drops.
     from services.camera_service import camera_service
@@ -101,11 +120,16 @@ async def lifespan(app: FastAPI):
     watchdog_stop = threading.Event()
     mission_watchdog.start(watchdog_stop)
 
+    # Start the local sync queue worker
+    from services.sync_service import sync_worker
+    sync_worker.start()
+
     yield
 
     logger.info("DronAI server shutting down.")
     supervisor_stop.set()
     watchdog_stop.set()
+    sync_worker.stop()
 
     # End any active mission session cleanly (stops recording, writes files).
     from services.mission_runner import mission_runner
@@ -137,7 +161,13 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        "http://localhost:8000", 
+        "http://127.0.0.1:8000", 
+        "http://localhost:5173", # Vite dev server
+        "http://127.0.0.1:5173"
+    ],
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -162,7 +192,15 @@ app.include_router(commands.router)
 app.include_router(camera.router)
 app.include_router(missions.router)
 app.include_router(mission_library.router)
-
+app.include_router(debug.router)
+app.include_router(asset_manager.router)
+app.include_router(operation_planner.router)
+app.include_router(analysis.router)
+app.include_router(agent.router)
+app.include_router(auth.router)
+app.include_router(diagnostics.router)
+app.include_router(intent.router)
+app.include_router(demo.router)
 # ── Core routes ────────────────────────────────────────────────────────────────
 
 @app.get("/", include_in_schema=False)
@@ -181,28 +219,31 @@ async def index():
 
 @app.get("/health")
 async def health():
-    from mavlink.connection import drone_state
+    from services.agent_service import get_agent_service
     from services.camera_service import camera_service
     from services.mission_runner import mission_runner
     from services.recording_service import recording_service
+    
+    connected, _ = get_agent_service().check_connected()
     return {
         "status": "ok",
         "version": "2.0.0",
-        "drone_connected": drone_state.connected,
+        "drone_connected": connected,
         "mavlink_port": settings.MAVLINK_PORT,
         "camera_healthy": camera_service.is_healthy,
         "recording": recording_service.is_recording,
         "mission_session_active": mission_runner.is_active,
+        "demo_mode": settings.DEMO_MODE,
     }
 
 
-@app.get("/logs")
+@app.get("/logs", dependencies=[Depends(require_role(Role.ADMIN))])
 async def get_logs(count: int = 200):
     """Return recent application log entries for the web UI."""
     return {"logs": log_service.get_recent_logs(count)}
 
 
-@app.delete("/logs")
+@app.delete("/logs", dependencies=[Depends(require_role(Role.ADMIN))])
 async def clear_logs():
     log_service.clear_logs()
     return {"status": "cleared"}

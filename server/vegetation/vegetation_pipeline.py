@@ -58,6 +58,8 @@ from vegetation.region_model import Region
 from vegetation.synchronized_frame import SynchronizedFrame
 from vegetation.threshold_processor import ThresholdProcessor
 from vegetation.vari_processor import VARIProcessor
+from vegetation.segmentation import SegmentationEngine
+import cv2
 
 logger = logging.getLogger(__name__)
 
@@ -70,6 +72,7 @@ class VegetationPipeline:
     """
 
     def __init__(self) -> None:
+        self._segmentation = SegmentationEngine()
         self._vari = VARIProcessor()
         self._threshold = ThresholdProcessor()
         self._morphology = MorphologyProcessor()
@@ -113,13 +116,15 @@ class VegetationPipeline:
 
     # ── Frame processing ───────────────────────────────────────────────────────
 
-    def process_frame(self, sf: SynchronizedFrame) -> List[Region]:
+    def process_frame(self, sf: SynchronizedFrame, config: dict = None, return_intermediates: bool = False):
         """Run all pipeline stages on one SynchronizedFrame.
 
         Parameters
         ----------
         sf:
             A SynchronizedFrame produced by FrameSynchronizer.poll().
+        config:
+            Optional debug configuration dictionary.
 
         Returns
         -------
@@ -136,19 +141,30 @@ class VegetationPipeline:
         if sf.image is None or sf.image.size == 0:
             raise ValueError(f"SynchronizedFrame {sf.frame_uuid} has an empty image")
 
+        # Stage 0 — FastSCNN Segmentation
+        fastscnn_mask, prob_map = self._segmentation.predict(sf.image)
+        masked_image = cv2.bitwise_and(sf.image, sf.image, mask=fastscnn_mask)
+
         # Stage 1 — VARI
-        vari_map = self._vari.process(sf.image)
+        vari_map = self._vari.process(masked_image)
 
         # Stage 2 — Threshold
-        binary_mask = self._threshold.process(vari_map)
+        binary_mask = self._threshold.process(vari_map, config)
 
         # Stage 3 — Morphology
-        cleaned_mask = self._morphology.process(binary_mask)
+        cleaned_mask = self._morphology.process(binary_mask, config)
 
         # Stage 4 — Region extraction (connected components → filtered regions)
-        regions = self._extractor.extract(sf, cleaned_mask, vari_map)
+        regions = self._extractor.extract(sf, cleaned_mask, vari_map, config)
 
         # Stage 5 — Debug annotation (no-op unless DEBUG_VARI=true)
         self._debug.write(sf, vari_map, regions)
 
+        if return_intermediates:
+            return regions, {
+                "fastscnn_mask": fastscnn_mask,
+                "vari_map": vari_map,
+                "binary_mask": binary_mask,
+                "cleaned_mask": cleaned_mask
+            }
         return regions

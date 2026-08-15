@@ -14,6 +14,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { ConfirmDialog } from '@/components/feedback/confirm-dialog'
 import { useTelemetry } from '@/hooks/use-telemetry'
+import { useConnectionStatus } from '@/hooks/use-connection-status'
 import {
   useConnectDrone,
   useDisconnectDrone,
@@ -27,6 +28,7 @@ type PendingAction = 'arm' | 'disarm' | 'rtl' | 'land' | null
  * a page switch mid-flight. */
 export function CommandBar() {
   const { data: telemetry } = useTelemetry()
+  const { backendOnline } = useConnectionStatus()
   const [pending, setPending] = useState<PendingAction>(null)
 
   const connect = useConnectDrone()
@@ -52,7 +54,7 @@ export function CommandBar() {
           size="sm"
           variant="outline"
           onClick={() => disconnect.mutate()}
-          disabled={disconnect.isPending}
+          disabled={disconnect.isPending || !backendOnline}
           title="Disconnect from Pixhawk"
         >
           <PlugZap className="h-3.5 w-3.5 text-success-500" />
@@ -63,7 +65,8 @@ export function CommandBar() {
           size="sm"
           variant="outline"
           onClick={() => connect.mutate()}
-          disabled={connect.isPending}
+          disabled={connect.isPending || !backendOnline}
+          title={!backendOnline ? "DronAI Agent Unreachable" : "Connect to Pixhawk"}
         >
           <Plug className="h-3.5 w-3.5" />
           Connect

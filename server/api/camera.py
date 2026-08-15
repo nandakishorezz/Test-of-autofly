@@ -5,7 +5,9 @@ The camera serves autonomous missions only — there is no live streaming.
 import logging
 from datetime import datetime
 
-from fastapi import APIRouter
+from fastapi import Depends, APIRouter
+from api.dependencies.auth import require_role
+from services.auth_service import Role
 
 from config import settings
 from models.mission import ApiResponse
@@ -19,7 +21,7 @@ router = APIRouter(tags=["camera"])
 _CAPTURES_DIR = settings.MISSIONS_DIR / "captures"
 
 
-@router.get("/camera/status")
+@router.get("/camera/status", dependencies=[Depends(require_role(Role.READ_ONLY))])
 async def camera_status() -> dict:
     stats = camera_service.get_stats()
     return {
@@ -38,7 +40,7 @@ async def camera_status() -> dict:
     }
 
 
-@router.post("/camera/photo", response_model=ApiResponse)
+@router.post("/camera/photo", response_model=ApiResponse, dependencies=[Depends(require_role(Role.FLIGHT_OPERATOR))])
 async def capture_photo() -> ApiResponse:
     path = _CAPTURES_DIR / f"photo_{datetime.now().strftime('%Y%m%d_%H%M%S_%f')}.jpg"
     if not camera_service.capture_photo(path):
@@ -49,7 +51,7 @@ async def capture_photo() -> ApiResponse:
     return ApiResponse(success=True, message="Photo captured.", data={"path": str(path)})
 
 
-@router.post("/camera/recording/start", response_model=ApiResponse)
+@router.post("/camera/recording/start", response_model=ApiResponse, dependencies=[Depends(require_role(Role.FLIGHT_OPERATOR))])
 async def start_recording() -> ApiResponse:
     path = _CAPTURES_DIR / f"recording_{datetime.now().strftime('%Y%m%d_%H%M%S')}.mp4"
     if not recording_service.start(path):
@@ -57,7 +59,7 @@ async def start_recording() -> ApiResponse:
     return ApiResponse(success=True, message="Recording started.", data={"path": str(path)})
 
 
-@router.post("/camera/recording/stop", response_model=ApiResponse)
+@router.post("/camera/recording/stop", response_model=ApiResponse, dependencies=[Depends(require_role(Role.FLIGHT_OPERATOR))])
 async def stop_recording() -> ApiResponse:
     path = recording_service.stop()
     if path is None:

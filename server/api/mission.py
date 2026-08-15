@@ -1,6 +1,8 @@
 """API routes: /upload, /mission, /clear."""
 import logging
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import Depends, APIRouter, File, HTTPException, UploadFile
+from api.dependencies.auth import require_role
+from services.auth_service import Role
 from models.mission import ApiResponse, MissionStatus, UploadResponse
 from mavlink.connection import drone_state
 from mavlink.mission_upload import MissionUploadError
@@ -11,7 +13,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["mission"])
 
 
-@router.post("/upload", response_model=UploadResponse)
+@router.post("/upload", response_model=UploadResponse, dependencies=[Depends(require_role(Role.FLIGHT_OPERATOR))])
 async def upload_mission(file: UploadFile = File(...)) -> UploadResponse:
     """Accept a .waypoints or .plan file, parse it, and upload it to the Pixhawk if connected."""
     if file.filename is None or file.filename == "":
@@ -56,7 +58,7 @@ async def upload_mission(file: UploadFile = File(...)) -> UploadResponse:
     )
 
 
-@router.get("/mission", response_model=MissionStatus)
+@router.get("/mission", response_model=MissionStatus, dependencies=[Depends(require_role(Role.READ_ONLY))])
 async def get_mission_status() -> MissionStatus:
     """Return current mission status."""
     current = mission_service.current_mission
@@ -74,7 +76,7 @@ async def get_mission_status() -> MissionStatus:
     )
 
 
-@router.post("/clear", response_model=ApiResponse)
+@router.post("/clear", response_model=ApiResponse, dependencies=[Depends(require_role(Role.FLIGHT_OPERATOR))])
 async def clear_mission() -> ApiResponse:
     """Remove the mission from the vehicle and reset local state."""
     try:

@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mission Analysis Workspace</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Custom CSS -->
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body class="bg-gray-900 text-gray-200 h-screen overflow-hidden flex flex-col font-sans">
+
+    <!-- Top Navbar -->
+    <header class="bg-gray-800 border-b border-gray-700 h-14 flex items-center justify-between px-6 shrink-0">
+        <div class="flex items-center gap-3">
+            <i class="fa-solid fa-drone text-green-500 text-xl"></i>
+            <h1 class="text-lg font-bold text-white tracking-wide">Mission Analysis Workspace</h1>
+        </div>
+        <div id="status-badge" class="px-3 py-1 rounded bg-gray-700 text-sm font-semibold text-gray-300 shadow-inner">
+            <i class="fa-solid fa-circle-stop text-red-500 mr-2"></i> No Mission Loaded
+        </div>
+    </header>
+
+    <!-- Upload Overlay (Visible initially) -->
+    <div id="upload-overlay" class="absolute inset-0 z-50 bg-gray-900 flex flex-col items-center justify-center top-14">
+        <div class="bg-gray-800 p-8 rounded-xl shadow-2xl border border-gray-700 w-full max-w-lg text-center">
+            <i class="fa-solid fa-file-zipper text-6xl text-green-500 mb-6 drop-shadow-[0_0_15px_rgba(34,197,94,0.4)]"></i>
+            <h2 class="text-2xl font-bold text-white mb-2">Upload Mission Package</h2>
+            <p class="text-gray-400 mb-6">Select a MissionPackage.zip to begin offline analysis.</p>
+            
+            <input type="file" id="zip-input" accept=".zip" class="hidden">
+            <button onclick="document.getElementById('zip-input').click()" class="bg-green-600 hover:bg-green-500 text-white font-bold py-3 px-6 rounded transition-colors w-full mb-4">
+                <i class="fa-solid fa-folder-open mr-2"></i> Browse ZIP File
+            </button>
+            
+            <div id="upload-progress-container" class="hidden w-full text-left">
+                <div class="flex justify-between text-sm mb-1">
+                    <span id="upload-status-text" class="text-green-400 font-medium">Processing...</span>
+                    <span id="upload-percentage" class="text-gray-400">0%</span>
+                </div>
+                <div class="w-full bg-gray-700 rounded-full h-2">
+                    <div id="upload-progress-bar" class="bg-green-500 h-2 rounded-full transition-all duration-300" style="width: 0%"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Main Application Area -->
+    <div class="flex flex-1 overflow-hidden">
+        
+        <!-- Left Sidebar: Stages -->
+        <aside class="w-64 bg-gray-800 border-r border-gray-700 flex flex-col shrink-0">
+            <div class="p-4 border-b border-gray-700 text-xs font-bold text-gray-500 uppercase tracking-wider">Mission Pipeline</div>
+            <nav id="stage-nav" class="flex-1 overflow-y-auto py-2">
+                <!-- Injected by JS -->
+            </nav>
+        </aside>
+
+        <!-- Center Panel: Main Workspace -->
+        <main class="flex-1 flex flex-col relative bg-gray-950 overflow-hidden">
+            <!-- Stage Title Bar -->
+            <div class="h-12 border-b border-gray-800 flex items-center px-6 bg-gray-900 shrink-0">
+                <h2 id="center-title" class="text-xl font-semibold text-white">Stage Title</h2>
+            </div>
+            
+            <!-- Dynamic Content Area -->
+            <div id="workspace-content" class="flex-1 overflow-auto p-6 relative">
+                <!-- Content injected by JS based on stage -->
+            </div>
+        </main>
+
+        <!-- Right Panel: Information -->
+        <aside class="w-80 bg-gray-800 border-l border-gray-700 flex flex-col shrink-0">
+            <div class="p-4 border-b border-gray-700 text-xs font-bold text-gray-500 uppercase tracking-wider">Information & Metrics</div>
+            <div id="info-panel" class="flex-1 overflow-y-auto p-4 space-y-6">
+                <!-- Global Stats -->
+                <div class="bg-gray-900 rounded p-4 border border-gray-700 shadow-inner">
+                    <h3 class="text-gray-400 text-xs uppercase mb-2 font-bold"><i class="fa-solid fa-chart-simple mr-1"></i> Global Stats</h3>
+                    <div class="space-y-1 text-sm">
+                        <div class="flex justify-between"><span class="text-gray-500">Processed</span> <span id="stat-images-processed" class="text-white font-mono">-</span></div>
+                        <div class="flex justify-between"><span class="text-gray-500">Stress Regions</span> <span id="stat-stress-regions" class="text-white font-mono">-</span></div>
+                        <div class="flex justify-between"><span class="text-gray-500">Unique Targets</span> <span id="stat-targets" class="text-white font-mono">-</span></div>
+                        <div class="flex justify-between"><span class="text-gray-500">Waypoints</span> <span id="stat-waypoints" class="text-white font-mono">-</span></div>
+                    </div>
+                </div>
+
+                <!-- Stage Specific Info -->
+                <div id="stage-info-container" class="bg-gray-900 rounded p-4 border border-gray-700 shadow-inner hidden">
+                    <h3 id="stage-info-title" class="text-gray-400 text-xs uppercase mb-2 font-bold"><i class="fa-solid fa-circle-info mr-1"></i> Stage Details</h3>
+                    <div id="stage-info-content" class="text-sm space-y-2">
+                        <!-- Injected by JS -->
+                    </div>
+                </div>
+
+                <!-- Active Image Telemetry -->
+                <div id="telemetry-info-container" class="bg-gray-900 rounded p-4 border border-gray-700 shadow-inner hidden">
+                    <h3 class="text-gray-400 text-xs uppercase mb-2 font-bold"><i class="fa-solid fa-satellite mr-1"></i> Telemetry</h3>
+                    <div id="telemetry-info-content" class="text-sm space-y-1 font-mono text-gray-300">
+                        <!-- Injected by JS -->
+                    </div>
+                </div>
+            </div>
+        </aside>
+
+    </div>
+
+    <!-- Bottom Panel: Image Timeline -->
+    <footer class="h-28 bg-gray-800 border-t border-gray-700 shrink-0 flex flex-col">
+        <div class="px-4 py-1 border-b border-gray-700 text-xs font-bold text-gray-500 uppercase flex justify-between items-center bg-gray-900">
+            <span>Image Timeline</span>
+            <span id="timeline-count" class="text-gray-400">0 Images</span>
+        </div>
+        <div id="image-timeline" class="flex-1 flex items-center overflow-x-auto gap-2 p-2 bg-gray-800">
+            <!-- Thumbnails injected by JS -->
+            <div class="text-gray-500 text-sm italic w-full text-center">Load a mission to view timeline</div>
+        </div>
+    </footer>
+
+    <!-- Scripts -->
+    <script src="app.js"></script>
+</body>
+</html>

@@ -8,6 +8,7 @@ export interface HealthResponse {
   camera_healthy: boolean
   recording: boolean
   mission_session_active: boolean
+  demo_mode?: boolean
 }
 
 export interface CameraStats {

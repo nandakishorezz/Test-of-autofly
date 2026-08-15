@@ -1,14 +1,17 @@
 """API routes: /connect, /disconnect, /ports."""
 import logging
-from fastapi import APIRouter
+from fastapi import Depends, APIRouter
+from api.dependencies.auth import require_role
+from services.auth_service import Role
 from models.mission import ApiResponse
 from services.connection_service import connection_service
+from services.agent_service import get_agent_service
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["connection"])
 
 
-@router.get("/ports")
+@router.get("/ports", dependencies=[Depends(require_role(Role.READ_ONLY))])
 async def list_ports():
     """
     Return all candidate serial ports found on this system.
@@ -31,11 +34,11 @@ async def list_ports():
         return {"ports": [], "count": 0, "error": str(exc)}
 
 
-@router.post("/connect", response_model=ApiResponse)
+@router.post("/connect", response_model=ApiResponse, dependencies=[Depends(require_role(Role.ADMIN))])
 async def connect_drone() -> ApiResponse:
     """Open MAVLink connection to the Pixhawk (auto-detects port by default)."""
     try:
-        port = connection_service.connect()
+        port = get_agent_service().connect()
         return ApiResponse(
             success=True,
             message=f"Connected to Pixhawk on {port}.",
@@ -54,11 +57,11 @@ async def connect_drone() -> ApiResponse:
         return ApiResponse(success=False, message=f"Unexpected error: {exc}")
 
 
-@router.post("/disconnect", response_model=ApiResponse)
+@router.post("/disconnect", response_model=ApiResponse, dependencies=[Depends(require_role(Role.ADMIN))])
 async def disconnect_drone() -> ApiResponse:
     """Close the MAVLink connection."""
     try:
-        connection_service.disconnect()
+        get_agent_service().disconnect()
         return ApiResponse(success=True, message="Disconnected from Pixhawk.")
     except Exception as exc:
         logger.exception("Error during disconnect.")

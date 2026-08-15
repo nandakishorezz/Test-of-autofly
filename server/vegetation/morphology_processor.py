@@ -35,7 +35,7 @@ class MorphologyProcessor:
     Stateless — rebuilds structuring elements from settings on every call.
     """
 
-    def process(self, mask: np.ndarray) -> np.ndarray:
+    def process(self, mask: np.ndarray, config: dict = None) -> np.ndarray:
         """Apply morphological opening followed by closing to *mask*.
 
         Parameters
@@ -59,8 +59,10 @@ class MorphologyProcessor:
                 f"Expected a 2-D binary mask, got shape {mask.shape}"
             )
 
-        open_k = settings.MORPH_OPEN_KERNEL_SIZE
-        close_k = settings.MORPH_CLOSE_KERNEL_SIZE
+        open_k = config.get("MORPH_OPEN_KERNEL_SIZE", settings.MORPH_OPEN_KERNEL_SIZE) if config else settings.MORPH_OPEN_KERNEL_SIZE
+        close_k = config.get("MORPH_CLOSE_KERNEL_SIZE", settings.MORPH_CLOSE_KERNEL_SIZE) if config else settings.MORPH_CLOSE_KERNEL_SIZE
+        open_iter = config.get("MORPH_OPEN_ITERATIONS", settings.MORPH_OPEN_ITERATIONS) if config else settings.MORPH_OPEN_ITERATIONS
+        close_iter = config.get("MORPH_CLOSE_ITERATIONS", settings.MORPH_CLOSE_ITERATIONS) if config else settings.MORPH_CLOSE_ITERATIONS
 
         _validate_kernel_size(open_k, "MORPH_OPEN_KERNEL_SIZE")
         _validate_kernel_size(close_k, "MORPH_CLOSE_KERNEL_SIZE")
@@ -77,7 +79,7 @@ class MorphologyProcessor:
             mask,
             cv2.MORPH_OPEN,
             open_kernel,
-            iterations=settings.MORPH_OPEN_ITERATIONS,
+            iterations=open_iter,
         )
 
         # Step 2 — closing: fill internal holes
@@ -85,7 +87,7 @@ class MorphologyProcessor:
             opened,
             cv2.MORPH_CLOSE,
             close_kernel,
-            iterations=settings.MORPH_CLOSE_ITERATIONS,
+            iterations=close_iter,
         )
 
         return closed

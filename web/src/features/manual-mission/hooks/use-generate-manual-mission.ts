@@ -22,6 +22,8 @@ export function useGenerateManualMission() {
   const setGenerated = useMissionDraftStore((s) => s.setGenerated)
   const setGenerating = useMissionDraftStore((s) => s.setGenerating)
   const setGenerateError = useMissionDraftStore((s) => s.setGenerateError)
+  const intentId = useMissionDraftStore((s) => s.intentId)
+  const intentParameters = useMissionDraftStore((s) => s.intentParameters)
 
   const mutation = useMutation({
     mutationFn: (body: ManualMissionRequest) => generateManualMission(body),
@@ -50,6 +52,8 @@ export function useGenerateManualMission() {
         acceptance_radius_m: acceptanceRadiusM,
         upload: false,
         mission_name: missionName || undefined,
+        intent_id: intentId || undefined,
+        intent_parameters: intentParameters || undefined,
       }
       mutation.mutate(body, {
         onSuccess: (res) => {
@@ -67,10 +71,34 @@ export function useGenerateManualMission() {
     return () => {
       if (timerRef.current !== null) window.clearTimeout(timerRef.current)
     }
-    // mutation is stable from useMutation and intentionally excluded — including
-    // it would re-run this effect on every mutation state change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [manualHome, manualItems, hasTakeoff, hasWaypoint, speedMs, acceptanceRadiusM, missionName, setGenerated, setGenerating, setGenerateError])
+  // Note: intentId and intentParameters are excluded from dependencies so setIntent alone doesn't trigger auto-gen.
 
-  return mutation
+  const triggerGenerate = () => {
+    if (!manualHome || !hasTakeoff || !hasWaypoint) return
+    setGenerating(true)
+    const body: ManualMissionRequest = {
+      home: manualHome,
+      items: manualItems.map(toManualItemInput),
+      speed_ms: speedMs,
+      acceptance_radius_m: acceptanceRadiusM,
+      upload: false,
+      mission_name: missionName || undefined,
+      intent_id: intentId || undefined,
+      intent_parameters: intentParameters || undefined,
+    }
+    mutation.mutate(body, {
+      onSuccess: (res) => {
+        setGenerated(res)
+        setGenerateError(res.success ? null : res.message)
+      },
+      onError: (err: Error) => {
+        setGenerated(null)
+        setGenerateError(err.message)
+      },
+      onSettled: () => setGenerating(false),
+    })
+  }
+
+  return { mutation, triggerGenerate }
 }

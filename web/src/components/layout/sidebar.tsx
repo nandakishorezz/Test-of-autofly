@@ -10,22 +10,29 @@ import {
   Settings,
   ChevronsLeft,
   ChevronsRight,
+  Bug,
+  FileSearch,
 } from 'lucide-react'
 import { motion } from 'framer-motion'
 import { useUiStore, type SidebarSection } from '@/store/ui-store'
 import { cn } from '@/utils/cn'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 
-const NAV_ITEMS: { id: SidebarSection; label: string; icon: typeof Map }[] = [
-  { id: 'mission', label: 'Mission', icon: Map },
-  { id: 'survey-settings', label: 'Survey Settings', icon: SlidersHorizontal },
-  { id: 'telemetry', label: 'Telemetry', icon: Activity },
-  { id: 'drone-status', label: 'Drone Status', icon: Radio },
-  { id: 'camera', label: 'Camera', icon: Camera },
-  { id: 'mission-library', label: 'Mission Library', icon: LibraryBig },
-  { id: 'mission-files', label: 'Mission Files', icon: FolderOpen },
-  { id: 'logs', label: 'Logs', icon: ScrollText },
-  { id: 'settings', label: 'Settings', icon: Settings },
+import { useAuth, Role } from '@/hooks/use-auth'
+import { useConnectionStore } from '@/store/connection-store'
+
+const NAV_ITEMS: { id: SidebarSection; label: string; icon: typeof Map; minRole: Role }[] = [
+  { id: 'mission', label: 'Mission', icon: Map, minRole: Role.READ_ONLY },
+  { id: 'survey-settings', label: 'Survey Settings', icon: SlidersHorizontal, minRole: Role.MISSION_OPERATOR },
+  { id: 'telemetry', label: 'Telemetry', icon: Activity, minRole: Role.READ_ONLY },
+  { id: 'drone-status', label: 'Drone Status', icon: Radio, minRole: Role.READ_ONLY },
+  { id: 'camera', label: 'Camera', icon: Camera, minRole: Role.READ_ONLY },
+  { id: 'mission-library', label: 'Mission Library', icon: LibraryBig, minRole: Role.READ_ONLY },
+  { id: 'mission-files', label: 'Mission Files', icon: FolderOpen, minRole: Role.READ_ONLY },
+  { id: 'logs', label: 'Logs', icon: ScrollText, minRole: Role.ADMIN },
+  { id: 'settings', label: 'Settings', icon: Settings, minRole: Role.ADMIN },
+  { id: 'debug', label: 'Debug Inspector', icon: Bug, minRole: Role.ADMIN },
+  { id: 'mission-analysis', label: 'Mission Analysis', icon: FileSearch, minRole: Role.READ_ONLY },
 ]
 
 export function Sidebar() {
@@ -33,6 +40,22 @@ export function Sidebar() {
   const setActiveSection = useUiStore((s) => s.setActiveSection)
   const collapsed = useUiStore((s) => s.sidebarCollapsed)
   const toggleSidebar = useUiStore((s) => s.toggleSidebar)
+  const { role } = useAuth()
+  const { disconnectAgent } = useConnectionStore()
+
+  const roleValues = {
+    [Role.PUBLIC]: 0,
+    [Role.READ_ONLY]: 1,
+    [Role.MISSION_OPERATOR]: 2,
+    [Role.FLIGHT_OPERATOR]: 3,
+    [Role.ADMIN]: 4,
+    // Mirrors the backend's role-hierarchy bypass for demo sessions
+    // (server/api/dependencies/auth.py: DEMO_OPERATOR skips the hierarchy check
+    // entirely while settings.DEMO_MODE is true), so Demo Mode sees the full nav.
+    [Role.DEMO_OPERATOR]: 4
+  }
+
+  const allowedItems = NAV_ITEMS.filter(item => roleValues[role] >= roleValues[item.minRole])
 
   return (
     <motion.nav
@@ -52,7 +75,7 @@ export function Sidebar() {
       </div>
 
       <div className="flex-1 space-y-1 overflow-y-auto py-3">
-        {NAV_ITEMS.map((item) => (
+        {allowedItems.map((item) => (
           <NavButton
             key={item.id}
             item={item}
@@ -63,6 +86,13 @@ export function Sidebar() {
         ))}
       </div>
 
+      <button
+        onClick={disconnectAgent}
+        className="flex h-11 items-center justify-center border-t border-border text-red-500/80 transition-colors hover:bg-red-500/10 hover:text-red-500"
+        title="Logout"
+      >
+        {collapsed ? 'L' : 'Logout'}
+      </button>
       <button
         onClick={toggleSidebar}
         className="flex h-11 items-center justify-center border-t border-border text-text-tertiary transition-colors hover:bg-surface-2 hover:text-text-primary"

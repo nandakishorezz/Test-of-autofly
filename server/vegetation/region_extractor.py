@@ -69,6 +69,7 @@ class RegionExtractor:
         sf: SynchronizedFrame,
         cleaned_mask: np.ndarray,
         vari_map: np.ndarray,
+        config: dict = None,
     ) -> List[Region]:
         """Extract regions from *cleaned_mask*.
 
@@ -102,7 +103,12 @@ class RegionExtractor:
 
         frame_h, frame_w = cleaned_mask.shape
         frame_area = float(frame_h * frame_w)
-        margin = settings.REGION_BORDER_MARGIN_PX
+        
+        margin = config.get("REGION_BORDER_MARGIN_PX", settings.REGION_BORDER_MARGIN_PX) if config else settings.REGION_BORDER_MARGIN_PX
+        min_px = config.get("REGION_MIN_PIXEL_COUNT", settings.REGION_MIN_PIXEL_COUNT) if config else settings.REGION_MIN_PIXEL_COUNT
+        max_px = config.get("REGION_MAX_PIXEL_COUNT", settings.REGION_MAX_PIXEL_COUNT) if config else settings.REGION_MAX_PIXEL_COUNT
+        max_area_frac = config.get("REGION_MAX_AREA_FRACTION", settings.REGION_MAX_AREA_FRACTION) if config else settings.REGION_MAX_AREA_FRACTION
+        min_circ = config.get("REGION_MIN_CIRCULARITY", settings.REGION_MIN_CIRCULARITY) if config else settings.REGION_MIN_CIRCULARITY
 
         # ── Connected components ───────────────────────────────────────────────
         num_labels, label_map, stats, _ = cv2.connectedComponentsWithStats(
@@ -117,15 +123,14 @@ class RegionExtractor:
             pixel_count: int = int(stats[label, cv2.CC_STAT_AREA])
 
             # Filter: too small
-            if pixel_count < settings.REGION_MIN_PIXEL_COUNT:
+            if pixel_count < min_px:
                 logger.debug(
                     "Region label=%d rejected: pixel_count=%d < min=%d",
-                    label, pixel_count, settings.REGION_MIN_PIXEL_COUNT,
+                    label, pixel_count, min_px,
                 )
                 continue
 
             # Filter: too large (only if max is set)
-            max_px = settings.REGION_MAX_PIXEL_COUNT
             if max_px > 0 and pixel_count > max_px:
                 logger.debug(
                     "Region label=%d rejected: pixel_count=%d > max=%d",
@@ -164,10 +169,10 @@ class RegionExtractor:
             area = float(cv2.contourArea(contour))
 
             # Filter: area fraction too large
-            if area / frame_area > settings.REGION_MAX_AREA_FRACTION:
+            if area / frame_area > max_area_frac:
                 logger.debug(
                     "Region label=%d rejected: area_fraction=%.4f > max=%.4f",
-                    label, area / frame_area, settings.REGION_MAX_AREA_FRACTION,
+                    label, area / frame_area, max_area_frac,
                 )
                 continue
 
@@ -179,10 +184,10 @@ class RegionExtractor:
                 circularity = 0.0
 
             # Filter: noisy/degenerate region (very low circularity)
-            if circularity < settings.REGION_MIN_CIRCULARITY:
+            if circularity < min_circ:
                 logger.debug(
                     "Region label=%d rejected: circularity=%.4f < min=%.4f",
-                    label, circularity, settings.REGION_MIN_CIRCULARITY,
+                    label, circularity, min_circ,
                 )
                 continue
 

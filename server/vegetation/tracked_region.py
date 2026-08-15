@@ -87,6 +87,9 @@ class TrackedRegion:
     # Full ordered observation history (newest last, capped at TRACKING_MAX_HISTORY_LEN)
     history: List[Region] = field(default_factory=list)
 
+    # Observation metadata matching the history (Phase 5)
+    observation_history: List[BestObservation] = field(default_factory=list)
+
     # Timing
     created_at: float = 0.0             # time.monotonic() at creation
     last_seen_at: float = 0.0           # time.monotonic() of last successful match

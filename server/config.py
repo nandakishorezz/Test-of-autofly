@@ -167,6 +167,8 @@ class Settings:
     MISSION_LIBRARY_DIR: Path = Path(
         os.environ.get("MISSION_LIBRARY_DIR", str(BASE_DIR / "mission_library"))
     )
+    STORAGE_DEGRADED_BYTES: int = int(os.environ.get("STORAGE_DEGRADED_BYTES", str(500 * 1024 * 1024)))
+    STORAGE_CRITICAL_BYTES: int = int(os.environ.get("STORAGE_CRITICAL_BYTES", str(50 * 1024 * 1024)))
 
     # ── File upload ────────────────────────────────────────────────────────────
     MAX_UPLOAD_BYTES: int = int(os.environ.get("MAX_UPLOAD_SIZE_MB", "10")) * 1024 * 1024
@@ -181,6 +183,11 @@ class Settings:
     # ── Server ─────────────────────────────────────────────────────────────────
     HOST: str = os.environ.get("HOST", "0.0.0.0")
     PORT: int = int(os.environ.get("PORT", "8000"))
+    
+    # ── Demo Mode ──────────────────────────────────────────────────────────────
+    ALLOW_DEMO_MODE: bool = _env_bool("ALLOW_DEMO_MODE", not _IS_LINUX)
+    DEMO_MODE: bool = False
+
 
     # ── HTTPS (self-signed) ─────────────────────────────────────────────────────
     # Browsers only expose the Geolocation API in a "secure context" — HTTPS,

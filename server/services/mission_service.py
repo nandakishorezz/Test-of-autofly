@@ -16,11 +16,12 @@ from typing import Optional
 
 from config import settings
 from mavlink.connection import connection, drone_state
-from mavlink.mission_upload import MissionUploader
 from models.mission import Mission
 from parser.loader import load_mission
 from parser.waypoint_parser import WaypointParseError
+from services.agent_service import get_agent_service
 from services.mission_enrichment import enrich_mission
+from services.storage_service import storage_service
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +30,6 @@ class MissionService:
     """Handles the full mission lifecycle from file upload to Pixhawk execution."""
 
     def __init__(self) -> None:
-        self._uploader = MissionUploader(connection)
         self._current_mission: Optional[Mission] = None
         settings.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -65,6 +65,7 @@ class MissionService:
         )
 
         self._current_mission = mission
+        storage_service.save_system_state(mission.model_dump())
         uploaded = False
 
         verified = False
@@ -72,8 +73,8 @@ class MissionService:
 
         if drone_state.connected:
             logger.info("Uploading mission to Pixhawk.")
-            self._uploader.clear_mission()
-            self._uploader.upload_mission(mission)
+            get_agent_service().clear_mission()
+            get_agent_service().upload_mission(mission)
             drone_state.update(
                 mission_uploaded=True,
                 waypoint_count=mission.waypoint_count,
@@ -88,7 +89,7 @@ class MissionService:
             )
 
             # Read the mission back from the vehicle and verify every item
-            verified, verification_message = self._uploader.verify_mission(mission)
+            verified, verification_message = get_agent_service().verify_mission(mission)
             if not verified:
                 logger.error("Mission verification failed: %s", verification_message)
             else:
@@ -125,21 +126,22 @@ class MissionService:
         if enrich:
             mission = enrich_mission(mission)
         self._current_mission = mission
+        storage_service.save_system_state(mission.model_dump())
         uploaded = False
         verified = False
         verification_message = ""
 
         if drone_state.connected:
             logger.info("Uploading generated mission to Pixhawk.")
-            self._uploader.clear_mission()
-            self._uploader.upload_mission(mission)
+            get_agent_service().clear_mission()
+            get_agent_service().upload_mission(mission)
             drone_state.update(
                 mission_uploaded=True,
                 waypoint_count=mission.waypoint_count,
                 current_waypoint=0,
             )
             uploaded = True
-            verified, verification_message = self._uploader.verify_mission(mission)
+            verified, verification_message = get_agent_service().verify_mission(mission)
             if not verified:
                 logger.error("Mission verification failed: %s", verification_message)
             else:
@@ -163,8 +165,8 @@ class MissionService:
             raise RuntimeError("No mission loaded. Upload a .waypoints or .plan file first.")
         if not drone_state.connected:
             raise RuntimeError("Not connected to Pixhawk.")
-        self._uploader.clear_mission()
-        self._uploader.upload_mission(self._current_mission)
+        get_agent_service().clear_mission()
+        get_agent_service().upload_mission(self._current_mission)
         drone_state.update(
             mission_uploaded=True,
             waypoint_count=self._current_mission.waypoint_count,
@@ -175,7 +177,7 @@ class MissionService:
             self._current_mission.waypoint_count,
             self._current_mission.source_format,
         )
-        verified, verification_message = self._uploader.verify_mission(self._current_mission)
+        verified, verification_message = get_agent_service().verify_mission(self._current_mission)
         if not verified:
             logger.error("Mission verification failed: %s", verification_message)
         return verified, verification_message
@@ -183,9 +185,10 @@ class MissionService:
     def clear_mission(self) -> None:
         """Clear mission from vehicle and reset local state."""
         if drone_state.connected:
-            self._uploader.clear_mission()
+            get_agent_service().clear_mission()
         drone_state.update(mission_uploaded=False, waypoint_count=0, current_waypoint=0)
         self._current_mission = None
+        storage_service.save_system_state(None)
         logger.info("Mission cleared.")
 
     @property

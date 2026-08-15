@@ -35,7 +35,7 @@ class ThresholdProcessor:
     changing environment variables and restarting is sufficient to retune.
     """
 
-    def process(self, vari_map: np.ndarray) -> np.ndarray:
+    def process(self, vari_map: np.ndarray, config: dict = None) -> np.ndarray:
         """Threshold a VARI map into a binary mask.
 
         Parameters
@@ -53,20 +53,22 @@ class ThresholdProcessor:
                 f"Expected a 2-D VARI map, got shape {vari_map.shape}"
             )
 
-        if settings.VARI_THRESHOLD > 0.0:
-            return self._fixed_threshold(vari_map)
-        return self._otsu_threshold(vari_map)
+        threshold = config.get("VARI_THRESHOLD", settings.VARI_THRESHOLD) if config else settings.VARI_THRESHOLD
+
+        if threshold > 0.0:
+            return self._fixed_threshold(vari_map, threshold)
+        return self._otsu_threshold(vari_map, config)
 
     # ── Private helpers ────────────────────────────────────────────────────────
 
     @staticmethod
-    def _fixed_threshold(vari_map: np.ndarray) -> np.ndarray:
+    def _fixed_threshold(vari_map: np.ndarray, threshold: float) -> np.ndarray:
         """Apply a configurable fixed VARI threshold."""
-        mask = (vari_map >= settings.VARI_THRESHOLD).astype(np.uint8) * 255
+        mask = (vari_map >= threshold).astype(np.uint8) * 255
         return mask
 
     @staticmethod
-    def _otsu_threshold(vari_map: np.ndarray) -> np.ndarray:
+    def _otsu_threshold(vari_map: np.ndarray, config: dict = None) -> np.ndarray:
         """Apply Otsu's method on a uint8-normalised view of the VARI map.
 
         Normalisation uses the per-frame min/max so that the uint8 range is
@@ -92,8 +94,9 @@ class ThresholdProcessor:
             normalised, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU
         )
 
+        scale = config.get("VARI_OTSU_SCALE", settings.VARI_OTSU_SCALE) if config else settings.VARI_OTSU_SCALE
         # Apply optional scale factor — allows biasing without re-tuning
-        scaled_thresh = otsu_thresh_raw * settings.VARI_OTSU_SCALE
+        scaled_thresh = otsu_thresh_raw * scale
 
         # Re-apply the (possibly scaled) threshold on the uint8 normalised map
         _, mask = cv2.threshold(

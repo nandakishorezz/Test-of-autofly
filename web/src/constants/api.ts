@@ -4,8 +4,21 @@
 //   - Dev: Vite runs on :5173, backend on :8000. CORS is already permissive
 //     on the backend (main.py), so we call it cross-origin directly.
 //   - VITE_API_BASE_URL always wins (e.g. to point dev at a real Pi's IP).
-export const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL ?? (import.meta.env.DEV ? 'http://localhost:8000' : '')
+// Default fallback to environment or localhost
+const DEFAULT_API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? (import.meta.env.DEV ? 'http://localhost:8000' : '')
+
+export function getApiBaseUrl(): string {
+  return localStorage.getItem('dronai_agent_url') ?? DEFAULT_API_BASE_URL
+}
+
+export function setApiBaseUrl(url: string | null) {
+  if (url) {
+    localStorage.setItem('dronai_agent_url', url)
+  } else {
+    localStorage.removeItem('dronai_agent_url')
+  }
+}
+
 
 // Poll intervals (ms) — kept centralized so throttling behavior is easy to audit.
 export const TELEMETRY_POLL_MS = 1000

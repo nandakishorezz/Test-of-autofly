@@ -82,6 +82,17 @@ class MissionRunner:
 
             try:
                 self._storage.write_mission(mission_dict)
+                self._storage.update_execution_state("RUNNING", {
+                    "mission_name": self._mission_name,
+                    "folder": self._storage.name,
+                    "started_at": self._started_at,
+                    "last_known_waypoints_total": drone_state.waypoint_count,
+                    "last_known_current_waypoint": drone_state.current_waypoint,
+                    "last_known_armed": drone_state.armed,
+                    "last_known_flight_mode": drone_state.flight_mode,
+                    "capture_mode": settings.CAPTURE_STRATEGY,
+                    "recording_enabled": settings.RECORDING_ENABLED
+                })
             except Exception:
                 logger.exception("Failed to write mission.json")
 
@@ -157,6 +168,12 @@ class MissionRunner:
                 # ── Photo capture (delegated to the active CaptureStrategy) ─────
                 strategy.tick(now, storage)
 
+                # ── Periodic flush to prevent data loss ────────────────────────
+                try:
+                    storage.flush(force=False)
+                except Exception:
+                    logger.exception("Failed to flush storage during monitor")
+
                 # ── Completion detection ───────────────────────────────────────
                 if drone_state.armed:
                     was_armed = True
@@ -207,27 +224,37 @@ class MissionRunner:
         reason = self._end_reason or "unknown"
         logger.info("Mission session ending: %s", reason)
 
+        video_path = None
         try:
-            recording_service.stop()
+            video_path = recording_service.stop()
         except Exception:
             logger.exception("Failed to stop recording")
 
         try:
-            storage.flush()
+            storage.flush(force=True)
         except Exception:
-            logger.exception("Failed to write telemetry.json")
+            logger.exception("Failed to write telemetry.json and metadata.csv")
 
         photos_captured = self._strategy.photos_captured if self._strategy else 0
         failed_captures = self._strategy.failed_captures if self._strategy else 0
         try:
-            storage.write_metadata(
+            # Determine end status based on reason
+            status = "FAILED" if "lost" in reason or "error" in reason else "COMPLETED"
+            if reason == "manual stop" or "disarmed" in reason:
+                status = "COMPLETED"
+                
+            storage.update_execution_state(
+                status,
                 {
                     "mission_name": self._mission_name,
                     "folder": storage.name,
                     "started_at": self._started_at,
                     "ended_at": utc_now_iso(),
                     "end_reason": reason,
-                    "waypoints_total": drone_state.waypoint_count,
+                    "last_known_waypoints_total": drone_state.waypoint_count,
+                    "last_known_current_waypoint": drone_state.current_waypoint,
+                    "last_known_armed": drone_state.armed,
+                    "last_known_flight_mode": drone_state.flight_mode,
                     "photos_captured": photos_captured,
                     "failed_captures": failed_captures,
                     "video_file": storage.video_path.name if storage.video_path.exists() else None,
@@ -246,6 +273,11 @@ class MissionRunner:
             "Mission session complete: %s (%d photos, %d failed captures)",
             storage.name, photos_captured, failed_captures,
         )
+        
+        # Safely queue video since it's fully closed by the writer now
+        if video_path and video_path.exists():
+            storage.queue_file(video_path.name, "video")
+            
         self._detach_mission_log()
 
         # Index the finished mission folder (after the mission log is closed)
@@ -253,6 +285,7 @@ class MissionRunner:
         # filesystem access.
         try:
             storage_service.build_index(storage.root)
+            storage.queue_file("index.json", "metadata")
         except Exception:
             logger.exception("Failed to build mission index")
         with self._lock:

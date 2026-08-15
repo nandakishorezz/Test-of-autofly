@@ -27,6 +27,7 @@ import csv
 import io
 import json
 import logging
+import os
 import re
 import shutil
 import threading
@@ -35,7 +36,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, Optional
 
-from config import settings
+from config import settings, BASE_DIR
 
 # Folder names created by create_mission_storage(): safe characters only,
 # always ending in _<8 digit date>_<6 digit time> (optionally _<n> for
@@ -73,6 +74,9 @@ logger = logging.getLogger(__name__)
 class MissionStorage:
     """Handle to a single mission's folder."""
 
+    _mission_locks: dict[str, threading.Lock] = {}
+    _locks_lock = threading.Lock()
+
     def __init__(self, root: Path, mission_id: str, mission_name: str) -> None:
         self.root = root
         self.mission_id = mission_id
@@ -87,10 +91,17 @@ class MissionStorage:
         self.metadata_csv_path = root / "metadata.csv"
         self.mission_path = root / "mission.json"
         self.log_path = self.logs_dir / "mission.log"
+        self.manifest_path = root / "sync_manifest.json"
 
-        self._lock = threading.Lock()
+        with MissionStorage._locks_lock:
+            if mission_id not in MissionStorage._mission_locks:
+                MissionStorage._mission_locks[mission_id] = threading.Lock()
+            self._lock = MissionStorage._mission_locks[mission_id]
+
         self._telemetry_samples: list[dict] = []
         self._image_records: list[dict] = []
+        self._last_flushed_telemetry_count = 0
+        self._last_flushed_image_count = 0
 
         for d in (self.root, self.images_dir, self.thumbs_dir, self.logs_dir):
             d.mkdir(parents=True, exist_ok=True)
@@ -142,6 +153,7 @@ class MissionStorage:
                     "satellites_visible": telemetry.get("gps_satellites", 0),
                 }
             )
+        self.queue_file(f"images/{path.name}", "image")
 
     def append_telemetry(self, sample: dict) -> None:
         with self._lock:
@@ -153,25 +165,209 @@ class MissionStorage:
             json.dumps(mission_dict or {}, indent=2, default=str)
         )
 
-    def flush(self) -> None:
-        """Write telemetry.json to disk."""
+    def flush(self, force: bool = False) -> None:
+        """Write telemetry.json and metadata.csv to disk if there are enough new samples or a force is requested."""
         with self._lock:
+            telemetry_count = len(self._telemetry_samples)
+            image_count = len(self._image_records)
             samples = list(self._telemetry_samples)
-        self.telemetry_path.write_text(json.dumps(samples, indent=2))
+            images = list(self._image_records)
 
-    def write_metadata(self, summary: dict) -> None:
-        """Write metadata.json (summary + full per-image array) and
-        metadata.csv (per-image rows only) — called once, at mission end."""
+        # Flush if 10 new telemetry samples, or a new image, or forced
+        needs_flush = force or (telemetry_count - self._last_flushed_telemetry_count >= 10) or (image_count > self._last_flushed_image_count)
+        
+        if not needs_flush:
+            return
+
+        self._atomic_write_json(self.telemetry_path, samples)
+        
+        if images:
+            # We use an atomic write approach for the CSV too, to prevent corruption
+            tmp_csv = self.metadata_csv_path.with_suffix(".tmp")
+            try:
+                with tmp_csv.open("w", newline="", encoding="utf-8") as f:
+                    writer = csv.DictWriter(f, fieldnames=IMAGE_METADATA_FIELDS)
+                    writer.writeheader()
+                    writer.writerows(images)
+                os.replace(tmp_csv, self.metadata_csv_path)
+                self.queue_file("metadata.csv", "metadata")
+            except Exception as e:
+                logger.error(f"Failed to flush metadata.csv: {e}")
+                if tmp_csv.exists():
+                    tmp_csv.unlink()
+
+        self._last_flushed_telemetry_count = telemetry_count
+        self._last_flushed_image_count = image_count
+        
+        self.queue_file("telemetry.json", "telemetry")
+
+    def update_execution_state(self, status: str, summary: dict) -> None:
+        """Write metadata.json (summary + full per-image array) atomically."""
         with self._lock:
             images = list(self._image_records)
 
-        payload = {**summary, "mission_id": self.mission_id, "images": images}
-        self.metadata_json_path.write_text(json.dumps(payload, indent=2, default=str))
+        payload = {
+            "status": status,
+            "mission_id": self.mission_id,
+            "images": images,
+            **summary
+        }
+        self._atomic_write_json(self.metadata_json_path, payload)
+        self.queue_file("metadata.json", "metadata")
 
-        with self.metadata_csv_path.open("w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=IMAGE_METADATA_FIELDS)
-            writer.writeheader()
-            writer.writerows(images)
+    @staticmethod
+    def _atomic_write_json(path: Path, data: dict | list) -> None:
+        tmp_path = path.with_suffix(".tmp")
+        try:
+            tmp_path.write_text(json.dumps(data, indent=2, default=str))
+            os.replace(tmp_path, path)
+        except Exception as e:
+            logger.error(f"Failed atomic write to {path}: {e}")
+            if tmp_path.exists():
+                tmp_path.unlink()
+
+    def read_manifest(self) -> dict:
+        """Read the sync manifest, returning a default structure if missing."""
+        if not self.manifest_path.exists():
+            return {"mission_id": self.mission_id, "files": {}}
+        try:
+            return json.loads(self.manifest_path.read_text())
+        except (json.JSONDecodeError, OSError):
+            return {"mission_id": self.mission_id, "files": {}}
+
+    def queue_file(self, relative_path: str, data_type: str) -> None:
+        """Queue a file for synchronization, setting its status to QUEUED."""
+        with self._lock:
+            manifest = self.read_manifest()
+            file_entry = manifest["files"].get(relative_path, {})
+            
+            # If the file doesn't exist locally, we can't queue it
+            full_path = self.root / relative_path
+            if not full_path.exists():
+                return
+
+            file_size = full_path.stat().st_size
+            
+            # Update or create the entry. We re-queue it if it's modified
+            # (which clears the checksum and resets to QUEUED).
+            file_entry.update({
+                "relative_path": relative_path,
+                "data_type": data_type,
+                "file_size": file_size,
+                "checksum": None,
+                "sync_status": "QUEUED",
+            })
+            manifest["files"][relative_path] = file_entry
+            
+            self._atomic_write_json(self.manifest_path, manifest)
+
+    def transition_queued_to_preparing(self) -> list[dict]:
+        """Atomically find QUEUED files, mark them PREPARING, and return them."""
+        preparing_files = []
+        with self._lock:
+            manifest = self.read_manifest()
+            updated = False
+            for rel_path, file_entry in manifest.get("files", {}).items():
+                if file_entry.get("sync_status") == "QUEUED":
+                    file_entry["sync_status"] = "PREPARING"
+                    preparing_files.append(dict(file_entry))
+                    updated = True
+            
+            if updated:
+                self._atomic_write_json(self.manifest_path, manifest)
+        return preparing_files
+
+    def update_manifest_sync_status(
+        self,
+        rel_path: str,
+        new_status: str,
+        checksum: Optional[str] = None,
+        file_size: Optional[int] = None,
+        error: Optional[str] = None,
+    ) -> bool:
+        """Atomically update a file's sync status and metadata."""
+        with self._lock:
+            manifest = self.read_manifest()
+            file_entry = manifest.get("files", {}).get(rel_path)
+            if not file_entry:
+                return False
+
+            file_entry["sync_status"] = new_status
+            if checksum is not None:
+                file_entry["checksum"] = checksum
+            if file_size is not None:
+                file_entry["file_size"] = file_size
+            if error is not None:
+                file_entry["error"] = error
+            else:
+                file_entry["error"] = None
+
+            self._atomic_write_json(self.manifest_path, manifest)
+            return True
+
+    def reconcile_manifest(self) -> None:
+        """Ensure manifest matches local authoritative file system."""
+        with self._lock:
+            manifest = self.read_manifest()
+            updated = False
+            
+            # 1. Remove entries for files that no longer exist locally
+            for rel_path in list(manifest["files"].keys()):
+                if not (self.root / rel_path).exists():
+                    del manifest["files"][rel_path]
+                    updated = True
+            
+            # 2. Add entries for files that exist locally but aren't in the manifest
+            for f in self.root.rglob("*"):
+                if not f.is_file() or f.name == "sync_manifest.json":
+                    continue
+                rel_path = str(f.relative_to(self.root)).replace("\\", "/")
+                
+                # Check for video completeness before adding it here.
+                # If it's a video and the mission is still RUNNING or RECOVERY_REQUIRED,
+                # we don't blindly add it. Actually, wait. We only add video if the mission
+                # is COMPLETED or FAILED, indicating it finished.
+                is_video = f.name == "video.mp4"
+                if is_video:
+                    meta = StorageService._read_json(self.metadata_json_path)
+                    status = meta.get("status") if meta else None
+                    if status not in ("COMPLETED", "FAILED"):
+                        continue
+                
+                if rel_path not in manifest["files"]:
+                    data_type = "unknown"
+                    if f.suffix == ".jpg":
+                        import cv2
+                        if f.stat().st_size == 0:
+                            logger.warning("Reconciliation: skipping zero-byte image %s", f.name)
+                            continue
+                        try:
+                            img = cv2.imread(str(f))
+                            if img is None:
+                                logger.warning("Reconciliation: skipping unreadable/corrupt image %s", f.name)
+                                continue
+                        except Exception as e:
+                            logger.warning("Reconciliation: error validating image %s: %s", f.name, e)
+                            continue
+                        data_type = "image"
+                    elif f.suffix == ".mp4": data_type = "video"
+                    elif f.suffix == ".json" or f.suffix == ".csv": data_type = "metadata"
+                    
+                    manifest["files"][rel_path] = {
+                        "relative_path": rel_path,
+                        "data_type": data_type,
+                        "file_size": f.stat().st_size,
+                        "checksum": None,
+                        "sync_status": "QUEUED",
+                    }
+                    updated = True
+                    
+        if updated:
+            self._atomic_write_json(self.manifest_path, manifest)
+
+    def write_metadata(self, summary: dict) -> None:
+        """Legacy helper now delegating to update_execution_state for consistency."""
+        self.update_execution_state(summary.get("status", "COMPLETED"), summary)
 
         logger.info(
             "Mission metadata written: %s (%d images).", self.metadata_json_path, len(images)
@@ -206,6 +402,52 @@ class StorageService:
         storage = MissionStorage(root, mission_id=mission_id, mission_name=mission_name or mission_id)
         logger.info("Mission storage created: %s", root)
         return storage
+
+    def save_system_state(self, staged_mission: Optional[dict]) -> None:
+        """Persists the currently staged mission so it survives a reboot before execution starts."""
+        data_dir = BASE_DIR / "data"
+        data_dir.mkdir(parents=True, exist_ok=True)
+        path = data_dir / "system_state.json"
+        
+        tmp_path = path.with_suffix(".tmp")
+        try:
+            tmp_path.write_text(json.dumps({"staged_mission": staged_mission}, indent=2, default=str))
+            os.replace(tmp_path, path)
+        except Exception as e:
+            logger.error(f"Failed to save system state: {e}")
+
+    def load_system_state(self) -> dict:
+        path = BASE_DIR / "data" / "system_state.json"
+        return self._read_json(path) or {}
+
+    def recover_interrupted_missions(self) -> None:
+        """Scan for missions that were left in RUNNING state due to a crash and mark them as RECOVERY_REQUIRED."""
+        if not settings.MISSIONS_DIR.exists():
+            return
+        for entry in settings.MISSIONS_DIR.iterdir():
+            if not entry.is_dir() or not _MISSION_NAME_RE.match(entry.name):
+                continue
+            metadata_path = entry / "metadata.json"
+            if metadata_path.exists():
+                meta = self._read_json(metadata_path)
+                if meta and meta.get("status") == "RUNNING":
+                    logger.warning("StorageService: Interrupted execution found in %s. Marking as RECOVERY_REQUIRED.", entry.name)
+                    meta["status"] = "RECOVERY_REQUIRED"
+                    meta["end_reason"] = "system crash or restart"
+                    
+                    tmp_path = metadata_path.with_suffix(".tmp")
+                    try:
+                        tmp_path.write_text(json.dumps(meta, indent=2, default=str))
+                        os.replace(tmp_path, metadata_path)
+                    except Exception:
+                        pass
+                        
+            # Reconcile all missions to ensure sync manifest matches disk
+            storage = MissionStorage(entry, entry.name, entry.name)
+            try:
+                storage.reconcile_manifest()
+            except Exception as e:
+                logger.error("Failed to reconcile manifest for %s: %s", entry.name, e)
 
     @staticmethod
     def _sanitise_name(name: str) -> str:

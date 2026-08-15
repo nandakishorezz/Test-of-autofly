@@ -77,6 +77,7 @@ class CompletedTrack:
     max_vari: float                               # Highest VARI seen in history
     average_vari: float                           # Average VARI across history
     pixel_area: float                             # Pixel area of best_observation
+    observation_history: List[BestObservation] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         """JSON-serialisable summary."""
@@ -205,6 +206,7 @@ class MissionSessionContext:
             track_age=track.track_age,
             frames_visible=track.frames_visible,
             history_length=len(track.history),
+            observation_history=list(track.observation_history),
             mean_vari=mean_vari,
             max_vari=max_vari,
             average_vari=avg_vari,

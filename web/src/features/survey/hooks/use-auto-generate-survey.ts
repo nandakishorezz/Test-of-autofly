@@ -20,6 +20,8 @@ export function useAutoGenerateSurvey() {
   const setGenerated = useMissionDraftStore((s) => s.setGenerated)
   const setGenerating = useMissionDraftStore((s) => s.setGenerating)
   const setGenerateError = useMissionDraftStore((s) => s.setGenerateError)
+  const intentId = useMissionDraftStore((s) => s.intentId)
+  const intentParameters = useMissionDraftStore((s) => s.intentParameters)
 
   const mutation = useMutation({
     mutationFn: (body: GridRequest) => generateSurveyMission(body),
@@ -55,6 +57,8 @@ export function useAutoGenerateSurvey() {
         hold_time_s: flightParams.holdTimeS,
         mission_name: flightParams.missionName || undefined,
         camera_angle_deg: flightParams.cameraAngleDeg,
+        intent_id: intentId || undefined,
+        intent_parameters: intentParameters || undefined,
       }
       mutation.mutate(body, {
         onSuccess: (res) => {
@@ -72,10 +76,40 @@ export function useAutoGenerateSurvey() {
     return () => {
       if (timerRef.current !== null) window.clearTimeout(timerRef.current)
     }
-    // mutation is stable from useMutation and intentionally excluded — including
-    // it would re-run this effect on every mutation state change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [farmPolygon, flightParams, setGenerated, setGenerating, setGenerateError])
+  // Note: intentId and intentParameters are excluded from dependencies so setIntent alone doesn't trigger auto-gen.
 
-  return mutation
+  const triggerGenerate = () => {
+    if (!farmPolygon || farmPolygon.length < 3 || polygonAreaM2(farmPolygon) < MIN_FARM_AREA_M2) return
+    setGenerating(true)
+    const angleDeg = flightParams.surveyDirection === 'auto' ? longestEdgeAngleDeg(farmPolygon) : flightParams.angleDeg
+    const body: GridRequest = {
+      polygon: toBackendPolygon(farmPolygon),
+      altitude_m: flightParams.altitudeM,
+      speed_ms: flightParams.speedMs,
+      side_overlap_pct: flightParams.sideOverlapPct,
+      front_overlap_pct: flightParams.frontOverlapPct,
+      angle_deg: angleDeg,
+      upload: false,
+      capture_mode: flightParams.captureMode,
+      hold_time_s: flightParams.holdTimeS,
+      mission_name: flightParams.missionName || undefined,
+      camera_angle_deg: flightParams.cameraAngleDeg,
+      intent_id: intentId || undefined,
+      intent_parameters: intentParameters || undefined,
+    }
+    mutation.mutate(body, {
+      onSuccess: (res) => {
+        setGenerated(res)
+        setGenerateError(res.success ? null : res.message)
+      },
+      onError: (err: Error) => {
+        setGenerated(null)
+        setGenerateError(err.message)
+      },
+      onSettled: () => setGenerating(false),
+    })
+  }
+
+  return { mutation, triggerGenerate }
 }

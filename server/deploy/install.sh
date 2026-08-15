@@ -35,41 +35,11 @@ else
     echo "==> Node.js $(node -v) already satisfies the >=${NODE_MAJOR_REQUIRED} requirement"
 fi
 
-# ── Wi-Fi auto-connect (values come from server/config.py) ─────────────────────
-WIFI_SSID="$(python3 -c "import sys; sys.path.insert(0,'$SERVER_DIR'); from config import settings; print(settings.WIFI_SSID)")"
-WIFI_PASSWORD="$(python3 -c "import sys; sys.path.insert(0,'$SERVER_DIR'); from config import settings; print(settings.WIFI_PASSWORD)")"
+# ── Wi-Fi auto-connect ─────────────────────────────────────────────────────────
+echo "==> [HARDWARE/MANUAL TASK] Wi-Fi setup is deferred to manual configuration."
 
-echo "==> Configuring Wi-Fi auto-connect to '$WIFI_SSID'"
-if nmcli -t -f NAME connection show | grep -Fxq "$WIFI_SSID"; then
-    echo "    Connection profile already exists — updating password."
-    sudo nmcli connection modify "$WIFI_SSID" wifi-sec.psk "$WIFI_PASSWORD" \
-        connection.autoconnect yes connection.autoconnect-priority 10
-else
-    sudo nmcli connection add type wifi ifname "*" con-name "$WIFI_SSID" \
-        ssid "$WIFI_SSID" \
-        wifi-sec.key-mgmt wpa-psk wifi-sec.psk "$WIFI_PASSWORD" \
-        connection.autoconnect yes connection.autoconnect-priority 10
-fi
-# Make boot wait for the network so the service starts with Wi-Fi up.
-sudo systemctl enable NetworkManager-wait-online.service
-
-# ── UART for the Pixhawk (/dev/serial0 on GPIO 14/15) ──────────────────────────
-echo "==> Enabling UART for Pixhawk communication"
-BOOT_CONFIG="/boot/firmware/config.txt"
-[ -f "$BOOT_CONFIG" ] || BOOT_CONFIG="/boot/config.txt"
-if ! grep -q "^enable_uart=1" "$BOOT_CONFIG"; then
-    echo "enable_uart=1" | sudo tee -a "$BOOT_CONFIG" > /dev/null
-    echo "    enable_uart=1 added to $BOOT_CONFIG (reboot required)."
-fi
-# Free the UART from the serial login console if it is attached.
-CMDLINE="/boot/firmware/cmdline.txt"
-[ -f "$CMDLINE" ] || CMDLINE="/boot/cmdline.txt"
-if grep -q "console=serial0" "$CMDLINE"; then
-    sudo sed -i 's/console=serial0,[0-9]* //' "$CMDLINE"
-    echo "    Serial console removed from $CMDLINE (reboot required)."
-fi
-sudo systemctl disable --now serial-getty@ttyAMA0.service 2>/dev/null || true
-sudo systemctl disable --now serial-getty@ttyS0.service 2>/dev/null || true
+# ── UART for the Pixhawk ───────────────────────────────────────────────────────
+echo "==> [HARDWARE/MANUAL TASK] UART enablement is deferred to manual configuration."
 
 # ── Serial + video permissions ─────────────────────────────────────────────────
 echo "==> Adding $RUN_USER to dialout (UART) and video (camera) groups"
@@ -99,6 +69,17 @@ fi
 # different IP later.
 echo "==> Generating self-signed HTTPS certificate"
 bash "$SERVER_DIR/deploy/generate-cert.sh" || echo "    WARNING: certificate generation failed — the server will fall back to HTTP."
+
+# ── Tailscale (VPN/Overlay Transport) Phase 7 ───────────────────────────────────
+# To enable secure remote access (e.g., via a 4G CGNAT connection), DronAI
+# uses Tailscale. This script does not force-install it, but you should
+# install it manually if remote connectivity is required:
+#
+#   curl -fsSL https://tailscale.com/install.sh | sh
+#   sudo tailscale up --hostname=dronai-001
+#
+# DronAI will automatically recognize connections over the 100.x.x.x Tailscale
+# interface as 'REMOTE' and enforce remote-command safety policies.
 
 # ── systemd service ────────────────────────────────────────────────────────────
 echo "==> Installing systemd service"
